@@ -166,6 +166,40 @@ class Command extends WP_CLI_Command {
 	}
 
 	/**
+	 * Delete a job.
+	 *
+	 * Used by the runner to delete jobs for sites that no longer exist, so
+	 * the object cache is flushed. Running jobs are not deleted.
+	 *
+	 * ## OPTIONS
+	 *
+	 * <id>
+	 * : ID of the job to delete.
+	 *
+	 * @synopsis <id>
+	 */
+	public function delete( $args, $assoc_args ) {
+		$id = absint( $args[0] );
+
+		// Read the current status from the database, not a cached copy.
+		wp_cache_delete( "job::{$id}", 'rapid-cron-jobs' );
+		$job = Job::get( $id );
+		if ( empty( $job ) ) {
+			WP_CLI::error( 'Invalid job ID' );
+		}
+
+		$result = $job->delete();
+		if ( is_wp_error( $result ) ) {
+			WP_CLI::error( $result );
+		}
+		if ( ! $result ) {
+			WP_CLI::error( sprintf( 'Unable to delete job %d.', $job->id ) );
+		}
+
+		WP_CLI::success( sprintf( 'Job %d deleted.', $job->id ) );
+	}
+
+	/**
 	 * Whether an error from error_get_last() ended the script.
 	 *
 	 * @param array|null $error Error from error_get_last().

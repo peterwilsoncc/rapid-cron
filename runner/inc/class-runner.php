@@ -332,6 +332,20 @@ class Runner {
 	 * @param Job $job Job object.
 	 */
 	protected function run_job( $job ) {
+		// Delete jobs for sites that no longer exist, rather than running them on the main site.
+		if ( ! $job->site_exists() ) {
+			printf( '[%d] Site %d does not exist, deleting job' . PHP_EOL, $job->id, $job->site );
+			$this->delete_job( $job );
+
+			/**
+			 * Action after deleting a job whose site doesn't exist.
+			 *
+			 * @param Job $job The deleted job.
+			 */
+			$this->hooks->run( 'Runner.run_job.site_missing', $job );
+			return;
+		}
+
 		// Mark the job as started.
 		$has_lock = $job->acquire_lock();
 		if ( ! $has_lock ) {
@@ -422,8 +436,46 @@ class Runner {
 	 * @param Job $job The job to recover.
 	 */
 	protected function recover_job( $job ) {
-		$command = $this->get_recover_command( $job );
-		printf( '[%d] Recovering job (%s)' . PHP_EOL, $job->id, $command );
+		$this->run_wp_cli_command( $job, $this->get_recover_command( $job ), 'Recovery' );
+	}
+
+	/**
+	 * Delete a job whose site no longer exists.
+	 *
+	 * This runs `wp rapid-cron delete` so the plugin's object cache is
+	 * flushed, as the runner can't flush it. The command runs on the main
+	 * site, as the job's site doesn't exist. The cache group is global, so
+	 * the same keys are flushed.
+	 *
+	 * @param Job $job The job to delete.
+	 */
+	protected function delete_job( $job ) {
+		$command = sprintf(
+			'wp rapid-cron delete %d',
+			$job->id
+		);
+
+		/**
+		 * Filter for the command to be run to delete a job.
+		 *
+		 * @param string $command Full shell command to be run to delete the job.
+		 * @param Job $job Job to be deleted.
+		 */
+		$command = $this->hooks->run( 'Runner.get_delete_command.command', $command, $job );
+
+		$this->run_wp_cli_command( $job, $command, 'Delete' );
+	}
+
+	/**
+	 * Run a WP-CLI command for a job and wait for it to finish.
+	 *
+	 * @param Job    $job     The job the command is for.
+	 * @param string $command The command to run.
+	 * @param string $label   Label for the command's output.
+	 * @return int|null The command's exit code, or null if it couldn't be started.
+	 */
+	protected function run_wp_cli_command( $job, $command, $label ) {
+		printf( '[%d] %s (%s)' . PHP_EOL, $job->id, $label, $command );
 
 		$spec    = array(
 			1 => array( 'pipe', 'w' ),
@@ -432,8 +484,8 @@ class Runner {
 		$process = proc_open( $command, $spec, $pipes, $this->wp_path );
 
 		if ( ! is_resource( $process ) ) {
-			printf( '[%d] Unable to start recovery process.' . PHP_EOL, $job->id );
-			return;
+			printf( '[%d] Unable to start %s process.' . PHP_EOL, $job->id, strtolower( $label ) );
+			return null;
 		}
 
 		$output       = stream_get_contents( $pipes[1] );
@@ -442,9 +494,11 @@ class Runner {
 		fclose( $pipes[2] ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 		$exit_code = proc_close( $process );
 
-		printf( '[%d] Recovery out: %s' . PHP_EOL, $job->id, trim( $output ) );
-		printf( '[%d] Recovery err: %s' . PHP_EOL, $job->id, trim( $error_output ) );
-		printf( '[%d] Recovery ret: %d' . PHP_EOL, $job->id, $exit_code );
+		printf( '[%d] %s out: %s' . PHP_EOL, $job->id, $label, trim( $output ) );
+		printf( '[%d] %s err: %s' . PHP_EOL, $job->id, $label, trim( $error_output ) );
+		printf( '[%d] %s ret: %d' . PHP_EOL, $job->id, $label, $exit_code );
+
+		return $exit_code;
 	}
 
 	/**
