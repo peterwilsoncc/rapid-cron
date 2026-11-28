@@ -12,8 +12,6 @@ use DateTime;
 use DateTimeZone;
 use PDO;
 
-const MYSQL_DATE_FORMAT = 'Y-m-d H:i:s';
-
 /**
  * Runner job class
  */
