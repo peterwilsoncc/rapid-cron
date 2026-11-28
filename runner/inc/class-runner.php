@@ -424,19 +424,22 @@ class Runner {
 	}
 
 	/**
-	 * Recover a job whose worker exited unsuccessfully.
+	 * Recover a job whose worker didn't finish it.
 	 *
 	 * The worker normally finishes the job itself, but can't if its process
-	 * was killed or ran out of memory. This runs `wp rapid-cron recover` so
-	 * the job leaves the running state. WP-CLI is used rather than updating
-	 * the database here so the plugin's object cache is flushed.
+	 * was killed or ran out of memory, or if a single job called `exit()`.
+	 * This runs `wp rapid-cron recover` so the job leaves the running state,
+	 * completing single jobs for exit code 0 and failing them otherwise.
+	 * WP-CLI is used rather than updating the database here so the plugin's
+	 * object cache is flushed.
 	 *
 	 * The command does nothing if the worker already finished the job.
 	 *
-	 * @param Job $job The job to recover.
+	 * @param Job $job       The job to recover.
+	 * @param int $exit_code The worker's exit code.
 	 */
-	protected function recover_job( $job ) {
-		$this->run_wp_cli_command( $job, $this->get_recover_command( $job ), 'Recovery' );
+	protected function recover_job( $job, $exit_code ) {
+		$this->run_wp_cli_command( $job, $this->get_recover_command( $job, $exit_code ), 'Recovery' );
 	}
 
 	/**
@@ -504,15 +507,17 @@ class Runner {
 	/**
 	 * Get the WP-CLI command to recover a job.
 	 *
-	 * @param Job $job The job to recover.
+	 * @param Job $job       The job to recover.
+	 * @param int $exit_code The worker's exit code.
 	 * @return string The command.
 	 */
-	protected function get_recover_command( $job ) {
+	protected function get_recover_command( $job, $exit_code ) {
 		$site_url = $job->get_site_url();
 
 		$command = sprintf(
-			'wp rapid-cron recover %d',
-			$job->id
+			'wp rapid-cron recover %d --exit-code=%d',
+			$job->id,
+			$exit_code
 		);
 
 		if ( $site_url ) {
@@ -592,8 +597,13 @@ class Runner {
 				continue;
 			}
 
-			if ( ! $worker->shutdown() ) {
-				$this->recover_job( $worker->job );
+			$succeeded = $worker->shutdown();
+
+			if ( ! $succeeded || $worker->exited_before_finishing() ) {
+				$this->recover_job( $worker->job, $worker->get_exit_code() );
+			}
+
+			if ( ! $succeeded ) {
 				$logger->log_job_failed( $worker->job, 'Failed to shutdown worker.' );
 
 				/**

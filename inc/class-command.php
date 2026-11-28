@@ -13,6 +13,17 @@ use function PWCC\RapidCron\Database\get_table_name;
 
 class Command extends WP_CLI_Command {
 	/**
+	 * Written to STDERR when a single job exits before finishing.
+	 *
+	 * The runner looks for this in a worker's error output, and finishes the
+	 * job using the worker's exit code. Keep it in sync with the runner's
+	 * `Worker::EXIT_MARKER`.
+	 *
+	 * @var string
+	 */
+	const EXIT_MARKER = 'Rapid Cron: job %d exited before finishing.';
+
+	/**
 	 * Run a job.
 	 *
 	 * ## OPTIONS
@@ -59,10 +70,14 @@ class Command extends WP_CLI_Command {
 		 * Finish the job if the process ends before the hook returns.
 		 *
 		 * `finally` blocks don't run after a fatal error or `exit()`, but
-		 * shutdown functions do. A fatal error fails the job. A plain
-		 * `exit()` is treated as completion, as its exit code can't be read.
-		 * WP-CLI exits, eg from `WP_CLI::error()` or `wp_die()`, are caught
-		 * below so their exit code is used instead.
+		 * shutdown functions do. A fatal error fails the job. WP-CLI exits,
+		 * eg from `WP_CLI::error()` or `wp_die()`, are caught below so their
+		 * exit code is used.
+		 *
+		 * A plain `exit()`'s code can't be read here. Recurring jobs are
+		 * rescheduled whatever the outcome, so are finished now. Single jobs
+		 * are left running and the runner, which sees the exit code, is told
+		 * to finish them.
 		 */
 		register_shutdown_function(
 			function () use ( $job, &$finished ) {
@@ -70,7 +85,18 @@ class Command extends WP_CLI_Command {
 					return;
 				}
 				$finished = true;
-				$job->finish( self::is_fatal_error( error_get_last() ) );
+
+				if ( self::is_fatal_error( error_get_last() ) ) {
+					$job->finish( true );
+					return;
+				}
+
+				if ( $job->schedule ) {
+					$job->finish( false );
+					return;
+				}
+
+				fwrite( STDERR, sprintf( self::EXIT_MARKER, $job->id ) . PHP_EOL ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 			}
 		);
 
@@ -140,10 +166,15 @@ class Command extends WP_CLI_Command {
 	 * <id>
 	 * : ID of the job to recover.
 	 *
-	 * @synopsis <id>
+	 * [--exit-code=<code>]
+	 * : Exit code of the job's process. Single jobs are completed for 0 and
+	 * failed otherwise. Default 1.
+	 *
+	 * @synopsis <id> [--exit-code=<code>]
 	 */
 	public function recover( $args, $assoc_args ) {
-		$id = absint( $args[0] );
+		$id        = absint( $args[0] );
+		$exit_code = isset( $assoc_args['exit-code'] ) ? (int) $assoc_args['exit-code'] : 1;
 
 		// Read the current status from the database, not a cached copy.
 		wp_cache_delete( "job::{$id}", 'rapid-cron-jobs' );
@@ -157,12 +188,12 @@ class Command extends WP_CLI_Command {
 			return;
 		}
 
-		if ( ! $job->finish( true ) ) {
+		if ( ! $job->finish( 0 !== $exit_code ) ) {
 			WP_CLI::error( sprintf( 'Unable to recover job %d.', $job->id ) );
 		}
 
-		// finish() sets the status on this instance when it fails the job.
-		WP_CLI::success( sprintf( 'Job %d recovered as %s.', $job->id, 'failed' === $job->status ? 'failed' : 'rescheduled' ) );
+		// finish() sets the status on this instance when it completes or fails the job.
+		WP_CLI::success( sprintf( 'Job %d recovered as %s.', $job->id, in_array( $job->status, array( 'completed', 'failed' ), true ) ? $job->status : 'rescheduled' ) );
 	}
 
 	/**
