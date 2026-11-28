@@ -56,7 +56,8 @@ jobs:
       with:
         php-version: ${{ inputs.php-version }}
         coverage: none
-        tools: phpunit-polyfills, composer:v2
+        # WP-CLI is loaded by the tests of the plugin's command.
+        tools: phpunit-polyfills, composer:v2, wp-cli
 
     - name: Install dependencies
       run: composer update -W

@@ -170,7 +170,7 @@ class Runner {
 			$this->check_workers();
 
 			// Do we have workers to spare?
-			if ( count( $this->workers ) >= $this->options['max_workers'] ) {
+			if ( ! $this->has_spare_worker() ) {
 				// At maximum workers, wait a cycle.
 				printf( '[  ] Out of workers' . PHP_EOL );
 				sleep( LOOP_INTERVAL );
@@ -295,6 +295,15 @@ class Runner {
 		 * @param PDO $db PDO database connection.
 		 */
 		$this->hooks->run( 'Runner.connect_to_db.connected', $this->db );
+	}
+
+	/**
+	 * Whether another worker can be started.
+	 *
+	 * @return bool True if fewer than the maximum number of workers are running.
+	 */
+	protected function has_spare_worker() {
+		return count( $this->workers ) < $this->options['max_workers'];
 	}
 
 	/**

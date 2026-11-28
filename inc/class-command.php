@@ -45,8 +45,8 @@ class Command extends WP_CLI_Command {
 			return;
 		}
 
-		// Make the current job id available for hooks run by this job
-		define( 'RAPID_CRON_JOB_ID', $job->id );
+		// Make the current job id available for hooks run by this job. A worker runs one job.
+		defined( 'RAPID_CRON_JOB_ID' ) || define( 'RAPID_CRON_JOB_ID', $job->id );
 
 		// Handle SIGTERM calls as we don't want to kill a running job
 		if ( function_exists( 'pcntl_signal' ) ) {
@@ -85,18 +85,7 @@ class Command extends WP_CLI_Command {
 					return;
 				}
 				$finished = true;
-
-				if ( self::is_fatal_error( error_get_last() ) ) {
-					$job->finish( true );
-					return;
-				}
-
-				if ( $job->schedule ) {
-					$job->finish( false );
-					return;
-				}
-
-				fwrite( STDERR, sprintf( self::EXIT_MARKER, $job->id ) . PHP_EOL ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+				self::finish_on_shutdown( $job, error_get_last() );
 			}
 		);
 
@@ -109,7 +98,7 @@ class Command extends WP_CLI_Command {
 			$restore_exit();
 			$finished = true;
 			$job->finish( 0 !== $e->getCode() );
-			exit( $e->getCode() );
+			WP_CLI::halt( $e->getCode() );
 		} catch ( \Throwable $e ) {
 			$restore_exit();
 			$finished = true;
@@ -120,6 +109,32 @@ class Command extends WP_CLI_Command {
 		$restore_exit();
 		$finished = true;
 		$job->finish( false );
+	}
+
+	/**
+	 * Finish a job whose process ended before its hook returned.
+	 *
+	 * A fatal error fails the job. A plain `exit()`'s code can't be read, so
+	 * recurring jobs, which are rescheduled whatever the outcome, are finished
+	 * and single jobs are left running for the runner to finish using the exit
+	 * code. The runner is told so through the worker's error output.
+	 *
+	 * @param Job           $job    The job.
+	 * @param array|null    $error  Error from error_get_last().
+	 * @param resource|null $stderr Stream for the runner's message. Default STDERR.
+	 */
+	protected static function finish_on_shutdown( $job, $error, $stderr = null ) {
+		if ( self::is_fatal_error( $error ) ) {
+			$job->finish( true );
+			return;
+		}
+
+		if ( $job->schedule ) {
+			$job->finish( false );
+			return;
+		}
+
+		fwrite( $stderr ? $stderr : STDERR, sprintf( self::EXIT_MARKER, $job->id ) . PHP_EOL ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 	}
 
 	/**

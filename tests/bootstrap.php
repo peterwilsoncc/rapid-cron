@@ -66,9 +66,62 @@ function _pwcc_tests_remove_cron_filters() {
 	echo 'Running the tests against core, without Rapid Cron\'s cron filters.' . PHP_EOL;
 }
 
+/**
+ * Find the WP-CLI phar.
+ *
+ * Uses the `WP_CLI_PHAR` environment variable, or the `wp` command, which is
+ * either the phar or a script beside it.
+ *
+ * @return string|false Path to the phar, or false if it can't be found.
+ */
+function _pwcc_tests_find_wp_cli_phar() {
+	$candidates = array( getenv( 'WP_CLI_PHAR' ) );
+
+	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec -- finding a test dependency.
+	$wp = trim( (string) shell_exec( 'command -v wp 2>/dev/null' ) );
+	if ( $wp ) {
+		$wp           = realpath( $wp );
+		$candidates[] = $wp;
+		$candidates[] = dirname( $wp ) . '/wp-cli.phar';
+	}
+
+	foreach ( array_filter( $candidates ) as $candidate ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- non-phar files warn.
+		if ( is_file( $candidate ) && @file_exists( "phar://{$candidate}/vendor/autoload.php" ) ) {
+			return $candidate;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Load WP-CLI's classes and the plugin's command so the command can be tested.
+ *
+ * The command tests are skipped if WP-CLI can't be found.
+ */
+function _pwcc_tests_load_wp_cli() {
+	$phar = _pwcc_tests_find_wp_cli_phar();
+	if ( ! $phar ) {
+		echo 'WP-CLI not found, the command tests will be skipped.' . PHP_EOL;
+		return;
+	}
+
+	require_once "phar://{$phar}/vendor/autoload.php";
+	require_once "phar://{$phar}/vendor/wp-cli/wp-cli/php/utils.php";
+	require_once dirname( __DIR__ ) . '/inc/class-command.php';
+}
+
 tests_add_filter( 'muplugins_loaded', '_pwcc_tests_manually_load_plugin' );
 
 // Start up the WP testing environment.
 require "{$_pwcc_tests_directory}/includes/bootstrap.php";
 
+_pwcc_tests_load_wp_cli();
+
+// The runner's classes, which are loaded without WordPress.
+require dirname( __DIR__ ) . '/runner/bootstrap.php';
+
 require __DIR__ . '/includes/class-testcase.php';
+require __DIR__ . '/includes/class-test-runner.php';
+require __DIR__ . '/includes/class-test-runner-logger.php';
