@@ -529,13 +529,24 @@ function pre_get_ready_cron_jobs( $pre ) {
 		return $pre;
 	}
 
+	/*
+	 * Only waiting jobs are ready. Running jobs are excluded so WP-Cron doesn't
+	 * run a job the runner is already running, matching core, which removes
+	 * events before running them.
+	 */
 	$results = Job::get_jobs_by_query(
 		array(
 			'timestamp' => 'past',
+			'args'      => null,
+			'statuses'  => array( 'waiting' ),
 			'limit'     => 100,
 		)
 	);
 	$crons   = array();
+
+	if ( is_wp_error( $results ) ) {
+		return $crons;
+	}
 
 	foreach ( $results as $result ) {
 		$timestamp = $result->next_run;
