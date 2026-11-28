@@ -27,6 +27,50 @@ function bootstrap() {
 	add_filter( 'pre_unschedule_hook', __NAMESPACE__ . '\\pre_unschedule_hook', 10, 3 );
 	add_filter( 'pre_get_scheduled_event', __NAMESPACE__ . '\\pre_get_scheduled_event', 10, 4 );
 	add_filter( 'pre_get_ready_cron_jobs', __NAMESPACE__ . '\\pre_get_ready_cron_jobs' );
+
+	add_action( 'wp_delete_site', __NAMESPACE__ . '\\delete_site_jobs' );
+}
+
+/**
+ * Delete the jobs of a site that has been deleted.
+ *
+ * Core stores a site's events in its options table, which is dropped with the
+ * site, so its events go with it. Running jobs are deleted too. Their worker
+ * finds the job missing when it finishes, so leaves it alone.
+ *
+ * The runner also deletes jobs for missing sites, as a backstop for sites
+ * deleted without this hook firing.
+ *
+ * @param \WP_Site $site The deleted site.
+ * @return int|false Number of jobs deleted, or false on failure.
+ */
+function delete_site_jobs( $site ) {
+	global $wpdb;
+
+	// Get the IDs first so the job caches can be cleared.
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.NoCaching -- must not be cached.
+	$ids = $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE site = %d', Job::get_job_table(), $site->id ) );
+
+	if ( empty( $ids ) ) {
+		return 0;
+	}
+
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.NoCaching -- deleting.
+	$result = $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE site = %d', Job::get_job_table(), $site->id ) );
+
+	// Flush the caches.
+	Job::flush_query_cache();
+	wp_cache_delete_multiple(
+		array_map(
+			function ( $id ) {
+				return "job::{$id}";
+			},
+			$ids
+		),
+		'rapid-cron-jobs'
+	);
+
+	return $result;
 }
 
 /**
