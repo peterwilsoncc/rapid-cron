@@ -1,0 +1,51 @@
+name: PHPUnit (Multi Site)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+# Cancels all previous workflow runs for pull requests that have not completed.
+concurrency:
+  # The concurrency group contains the workflow name and the branch name for pull requests
+  # or the commit hash for any other events.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.head_ref || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  build-matrix:
+    # Avoid slashes in calling job names, which GitHub treats as separators.
+    name: Matrix
+    uses: ./.github/workflows/phpunit-matrix.yml
+
+  phpunit:
+    needs: build-matrix
+    # The sidebar folder. Avoid slashes, which GitHub treats as separators.
+    name: WP ${{ matrix.wp-version }} (${{ matrix.test-mode-label }})
+    strategy:
+      matrix: ${{ fromJSON(needs.build-matrix.outputs.matrix) }}
+      fail-fast: false
+    uses: ./.github/workflows/phpunit-reusable.yml
+    with:
+      wp-version: ${{ matrix.wp-version }}
+      php-version: ${{ matrix.php-version }}
+      test-mode: ${{ matrix.test-mode }}
+      multisite: true
+
+  required-status-checks:
+    # This should be configured as a required status check in branch protection rules,
+    # alongside the single site workflow's.
+    #
+    # Using a summary job allows for easier management of the PHP Unit matrix as the
+    # required status check will not need to be updated when matrix items change.
+    name: PHPUnit Multisite Required Status Checks
+    runs-on: 'ubuntu-24.04'
+    needs: [ 'build-matrix', 'phpunit' ]
+    if: ${{ always() }}
+    steps:
+      - name: Detect any failing status checks
+        run: |
+          [[ "${{ join(needs.*.result, ' ') }}" =~ ^(success ?)+$ ]] || exit 1

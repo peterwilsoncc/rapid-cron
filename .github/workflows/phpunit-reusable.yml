@@ -20,6 +20,11 @@ on:
         required: false
         type: string
         default: rapid-cron
+      multisite:
+        description: Run the tests as multisite
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   phpunit:
@@ -67,3 +72,5 @@ jobs:
         WP_TESTS_DIR: ${{ runner.temp }}/wordpress-tests-lib
         WP_CORE_DIR: ${{ runner.temp }}/wordpress
         RAPID_CRON_TESTS_MODE: ${{ inputs.test-mode }}
+        # WordPress's test bootstrap runs as multisite when this is 1.
+        WP_MULTISITE: ${{ inputs.multisite && '1' || '0' }}
