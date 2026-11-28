@@ -224,6 +224,14 @@ class Job {
 	 * @return bool Whether the job's status was updated.
 	 */
 	public function finish( $failed = false ) {
+		/*
+		 * The job was deleted while it ran, eg it unscheduled itself. Don't
+		 * reschedule it, as rescheduling a missing event schedules a new one.
+		 */
+		if ( null === self::get( (int) $this->id ) ) {
+			return false;
+		}
+
 		if ( $this->schedule ) {
 			if ( wp_reschedule_event( $this->next_run, $this->schedule, $this->hook, $this->args ) ) {
 				return true;

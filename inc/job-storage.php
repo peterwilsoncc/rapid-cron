@@ -207,31 +207,6 @@ function pre_reschedule_event( $pre, $event, $wp_error = false ) {
 		return false;
 	}
 
-	// First check if the job exists already.
-	$jobs = Job::get_jobs_by_query(
-		array(
-			'hook'      => $event->hook,
-			'timestamp' => $event->timestamp,
-			'args'      => $event->args,
-		)
-	);
-
-	if ( is_wp_error( $jobs ) || empty( $jobs ) ) {
-		// The job does not exist.
-		if ( $wp_error ) {
-			if ( ! is_wp_error( $jobs ) ) {
-				$jobs = new WP_Error(
-					'invalid_event',
-					__( 'Event does not exist.', 'rapid-cron' )
-				);
-			}
-			return $jobs;
-		}
-		return false;
-	}
-
-	$job = $jobs[0];
-
 	// Match core: use the registered schedule's interval.
 	$interval = (int) $schedules[ $event->schedule ]['interval'];
 
@@ -241,6 +216,29 @@ function pre_reschedule_event( $pre, $event, $wp_error = false ) {
 	} else {
 		$timestamp = $now + ( $interval - ( ( $now - $event->timestamp ) % $interval ) );
 	}
+
+	// First check if the job exists already.
+	$jobs = Job::get_jobs_by_query(
+		array(
+			'hook'      => $event->hook,
+			'timestamp' => $event->timestamp,
+			'args'      => $event->args,
+		)
+	);
+
+	if ( is_wp_error( $jobs ) ) {
+		return $wp_error ? $jobs : false;
+	}
+
+	if ( empty( $jobs ) ) {
+		/*
+		 * The job does not exist. Match core, which doesn't check the event
+		 * exists, by scheduling a new event.
+		 */
+		return wp_schedule_event( $timestamp, $event->schedule, $event->hook, $event->args, $wp_error );
+	}
+
+	$job = $jobs[0];
 
 	$job->next_run = $timestamp;
 	$job->interval = $interval;
