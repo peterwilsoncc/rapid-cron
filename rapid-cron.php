@@ -10,7 +10,7 @@
  * @wordpress-plugin
  * Plugin Name: Rapid Cron
  * Description: Rapid Cron
- * Version: 1.0.0
+ * Version: 1.1.0
  * Requires at least: 6.9
  * Requires PHP: 8.0
  * Author: Peter Wilson
