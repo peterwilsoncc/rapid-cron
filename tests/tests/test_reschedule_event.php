@@ -190,6 +190,38 @@ class Test_Reschedule_Event extends TestCase {
 	}
 
 	/**
+	 * Test rescheduling an event that doesn't exist schedules it.
+	 *
+	 * Core doesn't check the event exists, so it schedules a new event.
+	 *
+	 * @dataProvider data_reschedule_event_that_does_not_exist
+	 *
+	 * @param bool $wp_error Whether to return a WP_Error on failure.
+	 */
+	public function test_reschedule_event_that_does_not_exist( $wp_error ) {
+		$this->assertFalse( wp_next_scheduled( self::HOOK ), 'The event should not exist before rescheduling.' );
+
+		$result = wp_reschedule_event( time(), 'hourly', self::HOOK, array(), $wp_error );
+
+		$this->assertTrue( $result, 'Rescheduling should succeed.' );
+		$this->assertEqualsWithDelta( time() + HOUR_IN_SECONDS, wp_next_scheduled( self::HOOK ), 2, 'The event should be scheduled an hour ahead.' );
+		$this->assertSame( 'hourly', wp_get_scheduled_event( self::HOOK )->schedule, 'The event should use the given schedule.' );
+		$this->assertSame( 1, $this->count_events( self::HOOK ), 'One event should be scheduled.' );
+	}
+
+	/**
+	 * Data provider for test_reschedule_event_that_does_not_exist.
+	 *
+	 * @return array[] Test data.
+	 */
+	public function data_reschedule_event_that_does_not_exist() {
+		return array(
+			'return false'    => array( false ),
+			'return WP_Error' => array( true ),
+		);
+	}
+
+	/**
 	 * Test single events are not rescheduled.
 	 *
 	 * @dataProvider data_reschedule_single_event
