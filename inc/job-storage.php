@@ -27,6 +27,50 @@ function bootstrap() {
 	add_filter( 'pre_unschedule_hook', __NAMESPACE__ . '\\pre_unschedule_hook', 10, 3 );
 	add_filter( 'pre_get_scheduled_event', __NAMESPACE__ . '\\pre_get_scheduled_event', 10, 4 );
 	add_filter( 'pre_get_ready_cron_jobs', __NAMESPACE__ . '\\pre_get_ready_cron_jobs' );
+
+	add_action( 'wp_delete_site', __NAMESPACE__ . '\\delete_site_jobs' );
+}
+
+/**
+ * Delete the jobs of a site that has been deleted.
+ *
+ * Core stores a site's events in its options table, which is dropped with the
+ * site, so its events go with it. Running jobs are deleted too. Their worker
+ * finds the job missing when it finishes, so leaves it alone.
+ *
+ * The runner also deletes jobs for missing sites, as a backstop for sites
+ * deleted without this hook firing.
+ *
+ * @param \WP_Site $site The deleted site.
+ * @return int|false Number of jobs deleted, or false on failure.
+ */
+function delete_site_jobs( $site ) {
+	global $wpdb;
+
+	// Get the IDs first so the job caches can be cleared.
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.NoCaching -- must not be cached.
+	$ids = $wpdb->get_col( $wpdb->prepare( 'SELECT id FROM %i WHERE site = %d', Job::get_job_table(), $site->id ) );
+
+	if ( empty( $ids ) ) {
+		return 0;
+	}
+
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.NoCaching -- deleting.
+	$result = $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE site = %d', Job::get_job_table(), $site->id ) );
+
+	// Flush the caches.
+	Job::flush_query_cache();
+	wp_cache_delete_multiple(
+		array_map(
+			function ( $id ) {
+				return "job::{$id}";
+			},
+			$ids
+		),
+		'rapid-cron-jobs'
+	);
+
+	return $result;
 }
 
 /**
@@ -131,8 +175,12 @@ function pre_schedule_event( $pre, $event, $wp_error = false ) {
 
 	$schedule_match = $existing->schedule === $event->schedule;
 
-	if ( $schedule_match && null === $existing->interval && ! isset( $event->interval ) ) {
-		// Unchanged or duplicate single event.
+	if ( false === $event->schedule ) {
+		/*
+		 * Duplicate single event. Matching core, a single event duplicates any
+		 * event, single or recurring, with the same hook and arguments within
+		 * the ten minute window. Recurring events are left unchanged.
+		 */
 		if ( $wp_error ) {
 			return new WP_Error(
 				'duplicate_event',
@@ -141,22 +189,26 @@ function pre_schedule_event( $pre, $event, $wp_error = false ) {
 		}
 		return false;
 	} elseif ( $schedule_match && $existing->interval === $event->interval ) {
-		// Unchanged recurring event.
+		/*
+		 * Unchanged recurring event. Core has no duplicate check for recurring
+		 * events, but saving the unchanged cron array fails, so match its error.
+		 */
 		if ( $wp_error ) {
 			return new WP_Error(
-				'duplicate_event',
-				__( 'A duplicate event already exists.', 'rapid-cron' )
+				'could_not_set',
+				__( 'The cron event list could not be saved.', 'rapid-cron' )
 			);
 		}
 		return false;
 	} else {
-		// Event has changed. Update it.
+		/*
+		 * Recurring event has changed. Update it.
+		 *
+		 * Only recurring events reach this point, so a single event becomes
+		 * recurring but a recurring event never becomes single, matching core.
+		 */
 		$existing->schedule = $event->schedule;
-		if ( isset( $event->interval ) ) {
-			$existing->interval = $event->interval;
-		} else {
-			$existing->interval = null;
-		}
+		$existing->interval = $event->interval;
 		$existing->save();
 		return true;
 	}
@@ -184,6 +236,11 @@ function pre_reschedule_event( $pre, $event, $wp_error = false ) {
 		return $pre;
 	}
 
+	/*
+	 * Match core, which only reschedules events with a registered schedule.
+	 * An event whose schedule has been removed is dropped by core, so its
+	 * job is marked failed when it finishes.
+	 */
 	$schedules = wp_get_schedules();
 
 	if ( ! isset( $schedules[ $event->schedule ] ) ) {
@@ -197,6 +254,16 @@ function pre_reschedule_event( $pre, $event, $wp_error = false ) {
 		return false;
 	}
 
+	// Match core: use the registered schedule's interval.
+	$interval = (int) $schedules[ $event->schedule ]['interval'];
+
+	$now = time();
+	if ( $event->timestamp >= $now ) {
+		$timestamp = $now + $interval;
+	} else {
+		$timestamp = $now + ( $interval - ( ( $now - $event->timestamp ) % $interval ) );
+	}
+
 	// First check if the job exists already.
 	$jobs = Job::get_jobs_by_query(
 		array(
@@ -206,44 +273,23 @@ function pre_reschedule_event( $pre, $event, $wp_error = false ) {
 		)
 	);
 
-	if ( is_wp_error( $jobs ) || empty( $jobs ) ) {
-		// The job does not exist.
-		if ( $wp_error ) {
-			if ( ! is_wp_error( $jobs ) ) {
-				$jobs = new WP_Error(
-					'invalid_event',
-					__( 'Event does not exist.', 'rapid-cron' )
-				);
-			}
-			return $jobs;
-		}
-		return false;
+	if ( is_wp_error( $jobs ) ) {
+		return $wp_error ? $jobs : false;
+	}
+
+	if ( empty( $jobs ) ) {
+		/*
+		 * The job does not exist. Match core, which doesn't check the event
+		 * exists, by scheduling a new event.
+		 */
+		return wp_schedule_event( $timestamp, $event->schedule, $event->hook, $event->args, $wp_error );
 	}
 
 	$job = $jobs[0];
 
-	// Now we assume something is wrong (single job?) and fail to reschedule.
-	if ( 0 === $event->interval && 0 === $job->interval ) {
-		if ( $wp_error ) {
-			return new WP_Error(
-				'invalid_schedule',
-				__( 'Event schedule does not exist.', 'rapid-cron' )
-			);
-		}
-		return false;
-	}
-
-	$now = time();
-	if ( $event->timestamp >= $now ) {
-		$timestamp = $now + $event->interval;
-	} else {
-		$timestamp = $now + ( $event->interval - ( ( $now - $event->timestamp ) % $event->interval ) );
-	}
-
 	$job->next_run = $timestamp;
-	$job->interval = $event->interval;
+	$job->interval = $interval;
 	$job->schedule = $event->schedule;
-	$job->status   = 'waiting';
 	$job->save( 'waiting' );
 
 	// Rescheduled.
@@ -294,8 +340,21 @@ function pre_unschedule_event( $pre, $timestamp, $hook, $args, $wp_error = false
 
 	$job = $jobs[0];
 
-	// Delete it.
-	$job->delete();
+	/*
+	 * Delete it, including running jobs, so a job that unschedules itself
+	 * isn't rescheduled when it finishes. This matches core, which
+	 * reschedules recurring events before running them so unscheduling the
+	 * next event stops them.
+	 */
+	if ( true !== $job->delete( array( 'delete_running' => true ) ) ) {
+		if ( $wp_error ) {
+			return new WP_Error(
+				'could_not_set',
+				__( 'The cron event list could not be saved.', 'rapid-cron' )
+			);
+		}
+		return false;
+	}
 
 	return true;
 }
@@ -323,47 +382,67 @@ function pre_clear_scheduled_hook( $pre, $hook, $args, $wp_error = false ) {
 		return $pre;
 	}
 
-	// First check if the job exists already.
-	$jobs = Job::get_jobs_by_query(
-		array(
-			'hook'  => $hook,
-			'args'  => $args,
-			'limit' => 100,
-			'__raw' => true,
-		)
-	);
+	global $wpdb;
 
-	if ( is_wp_error( $jobs ) ) {
-		if ( $wp_error ) {
-			return $jobs;
-		}
-		return false;
+	// Validate as Job::get_jobs_by_query() does.
+	$error = null;
+	if ( ! is_string( $hook ) ) {
+		$error = new WP_Error( 'rapid_cron.job.invalid_hook_name' );
+	} elseif ( ! is_array( $args ) && ! is_null( $args ) ) {
+		$error = new WP_Error( 'rapid_cron.job.invalid_event_arguments' );
 	}
 
-	if ( empty( $jobs ) ) {
+	if ( $error ) {
+		return $wp_error ? $error : false;
+	}
+
+	/*
+	 * Match all waiting and running events for the hook on this site, using
+	 * the hook index. Null arguments match events regardless of arguments.
+	 */
+	$where  = ' WHERE site = %d AND hook = %s AND status IN(%s, %s)';
+	$params = array( Job::get_job_table(), get_current_blog_id(), $hook, 'waiting', 'running' );
+
+	if ( is_array( $args ) ) {
+		$where .= ' AND args = %s';
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- args are always serialized.
+		$params[] = serialize( $args );
+	}
+
+	// Get the IDs first so the job caches can be cleared.
+	$sql = 'SELECT id FROM %i' . $where;
+	// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.NoCaching -- it is prepared, and must not be cached.
+	$ids = $wpdb->get_col( $wpdb->prepare( $sql, $params ) );
+
+	if ( empty( $ids ) ) {
 		return 0;
 	}
 
-	$ids = wp_list_pluck( $jobs, 'id' );
-
-	global $wpdb;
-
-	// Clear all scheduled events for this site.
-	$table = Job::get_job_table();
-
-	$sql          = "DELETE FROM `{$table}` WHERE site = %d";
-	$sql_params[] = get_current_blog_id();
-
-	$sql       .= ' AND id IN(' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')';
-	$sql_params = array_merge( $sql_params, $ids );
-
-	//phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- it is.
-	$results = $wpdb->query( $wpdb->prepare( $sql, $sql_params ) );
+	// Delete them all in one query, without a limit, to clear every event as core does.
+	$sql = 'DELETE FROM %i' . $where;
+	// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.NoCaching -- it is prepared.
+	$results = $wpdb->query( $wpdb->prepare( $sql, $params ) );
 
 	// Flush the caches.
 	Job::flush_query_cache();
-	foreach ( $ids as $id ) {
-		wp_cache_delete( "job::{$id}", 'rapid-cron-jobs' );
+	wp_cache_delete_multiple(
+		array_map(
+			function ( $id ) {
+				return "job::{$id}";
+			},
+			$ids
+		),
+		'rapid-cron-jobs'
+	);
+
+	if ( false === $results ) {
+		if ( $wp_error ) {
+			return new WP_Error(
+				'could_not_set',
+				__( 'The cron event list could not be saved.', 'rapid-cron' )
+			);
+		}
+		return false;
 	}
 
 	return $results;
@@ -453,13 +532,24 @@ function pre_get_ready_cron_jobs( $pre ) {
 		return $pre;
 	}
 
+	/*
+	 * Only waiting jobs are ready. Running jobs are excluded so WP-Cron doesn't
+	 * run a job the runner is already running, matching core, which removes
+	 * events before running them.
+	 */
 	$results = Job::get_jobs_by_query(
 		array(
 			'timestamp' => 'past',
+			'args'      => null,
+			'statuses'  => array( 'waiting' ),
 			'limit'     => 100,
 		)
 	);
 	$crons   = array();
+
+	if ( is_wp_error( $results ) ) {
+		return $crons;
+	}
 
 	foreach ( $results as $result ) {
 		$timestamp = $result->next_run;
@@ -638,7 +728,16 @@ function update_cron_array( $value, $old_value ) {
 						$hook      = 'wp_batch_split_terms';
 					}
 
+					/*
+					 * Include the schedule and interval so a changed event
+					 * is treated as the old job being removed and a new
+					 * event being added.
+					 */
 					$real_key = $timestamp . $hook . $key;
+
+					if ( ! empty( $item['schedule'] ) ) {
+						$real_key .= $item['schedule'];
+					}
 
 					if ( isset( $item['interval'] ) ) {
 						$real_key .= (string) $item['interval'];
@@ -661,16 +760,8 @@ function update_cron_array( $value, $old_value ) {
 	$original = $massager( $stored );
 	$new      = $massager( $value );
 
-	// Any new or changed?
-	$added = array_diff_key( $new, $original );
-	foreach ( $added as $key => $item ) {
-		// Skip new ones, as these are handled in schedule_event/schedule_recurring_event.
-		if ( isset( $original[ $key ] ) ) {
-			// Skip existing events, we handle them below.
-			continue;
-		}
-
-		// Added new event.
+	// Add new and changed events.
+	foreach ( array_diff_key( $new, $original ) as $item ) {
 		$event = (object) array(
 			'hook'      => $item['hook'],
 			'timestamp' => $item['timestamp'],
@@ -684,22 +775,12 @@ function update_cron_array( $value, $old_value ) {
 		schedule_event( $event );
 	}
 
-	// Any removed?
-	$removed = array_diff_key( $original, $new );
-	foreach ( $removed as $key => $item ) {
-		$job = $item['value']['_job'];
-
-		if ( isset( $new[ $key ] ) ) {
-			// Changed events: the only way to change an event without changing
-			// its key is to change the schedule or interval.
-			$job->interval = $new['value']['interval'];
-			$job->save();
-
-			continue;
-		}
-
-		// Remaining keys are removed values only.
-		$job->delete();
+	/*
+	 * Delete removed and changed events, including running jobs, matching
+	 * core, where the new cron array replaces the stored one.
+	 */
+	foreach ( array_diff_key( $original, $new ) as $item ) {
+		$item['value']['_job']->delete( array( 'delete_running' => true ) );
 	}
 
 	// Cancel the DB update.
@@ -736,7 +817,7 @@ function get_cron_array( $value ) {
 		);
 
 		if ( isset( $result->interval ) ) {
-			$value['interval'] = $result->interval;
+			$value['interval'] = (int) $result->interval;
 		}
 
 		// Build the array up.

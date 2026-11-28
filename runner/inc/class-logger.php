@@ -69,12 +69,11 @@ class Logger {
 	 */
 	protected function log_run( $job_id, $status, $message = '' ) {
 		$query  = "INSERT INTO {$this->table_prefix}rapid_cron_logs (`job`, `status`, `timestamp`, `content`)";
-		$query .= ' values( :job, :status, :timestamp, :content )';
+		$query .= ' values( :job, :status, UTC_TIMESTAMP(), :content )';
 
 		$statement = $this->db->prepare( $query );
 		$statement->bindValue( ':job', $job_id );
 		$statement->bindValue( ':status', $status );
-		$statement->bindValue( ':timestamp', date( MYSQL_DATE_FORMAT ) );
 		$statement->bindValue( ':content', $message );
 		$statement->execute();
 	}

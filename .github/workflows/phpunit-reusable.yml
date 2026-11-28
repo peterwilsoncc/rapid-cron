@@ -15,10 +15,21 @@ on:
         description: PHP version to test
         required: true
         type: string
+      test-mode:
+        description: Run the tests against Rapid Cron (rapid-cron) or against core for comparison (core)
+        required: false
+        type: string
+        default: rapid-cron
+      multisite:
+        description: Run the tests as multisite
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   phpunit:
-    name: WP ${{ inputs.wp-version }} / PHP ${{ inputs.php-version }}
+    # Shown within the calling job's sidebar folder, which names the WP version and mode.
+    name: PHP ${{ inputs.php-version }}
     runs-on: ubuntu-latest
     env:
       DB_DATABASE: wordpress_test
@@ -45,14 +56,15 @@ jobs:
       with:
         php-version: ${{ inputs.php-version }}
         coverage: none
-        tools: phpunit-polyfills, composer:v2
+        # WP-CLI is loaded by the tests of the plugin's command.
+        tools: phpunit-polyfills, composer:v2, wp-cli
 
     - name: Install dependencies
       run: composer update -W
 
     - name: Install WordPress
       run: |
-        sudo /etc/init.d/mysql start
+        sudo service mysql start
         bash bin/install-wp-tests.sh wordpress_test root root 127.0.0.1 ${{ inputs.wp-version }}
 
     - name: PHPUnit
@@ -60,3 +72,6 @@ jobs:
       env:
         WP_TESTS_DIR: ${{ runner.temp }}/wordpress-tests-lib
         WP_CORE_DIR: ${{ runner.temp }}/wordpress
+        RAPID_CRON_TESTS_MODE: ${{ inputs.test-mode }}
+        # WordPress's test bootstrap runs as multisite when this is 1.
+        WP_MULTISITE: ${{ inputs.multisite && '1' || '0' }}

@@ -12,6 +12,15 @@ namespace PWCC\RapidCron\Runner;
  */
 class Worker {
 	/**
+	 * Written to STDERR by the worker when a single job exits before finishing.
+	 *
+	 * Keep it in sync with the plugin's `Command::EXIT_MARKER`.
+	 *
+	 * @var string
+	 */
+	const EXIT_MARKER = 'Rapid Cron: job %d exited before finishing.';
+
+	/**
 	 * Worker process.
 	 *
 	 * @var resource|false
@@ -123,5 +132,26 @@ class Worker {
 		unset( $this->process );
 
 		return ( 0 === $this->status['exitcode'] );
+	}
+
+	/**
+	 * Get the process's exit code.
+	 *
+	 * @return int Exit code, or -1 if it isn't known.
+	 */
+	public function get_exit_code() {
+		return isset( $this->status['exitcode'] ) ? (int) $this->status['exitcode'] : -1;
+	}
+
+	/**
+	 * Whether the worker exited before it could finish its job.
+	 *
+	 * The worker can't read a plain `exit()`'s code, so it leaves single jobs
+	 * running and says so in its error output.
+	 *
+	 * @return bool True if the job should be finished using the exit code.
+	 */
+	public function exited_before_finishing() {
+		return false !== strpos( $this->error_output, sprintf( self::EXIT_MARKER, $this->job->id ) );
 	}
 }

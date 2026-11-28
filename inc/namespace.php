@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // Exit if accessed directly.
 }
 
-const PLUGIN_VERSION = '1.0.0';
+const PLUGIN_VERSION = '1.1.0';
 
 /**
  * Bootstrap the plugin.
@@ -40,6 +40,28 @@ function register_cli_commands() {
 
 	require __DIR__ . '/class-command.php';
 	\WP_CLI::add_command( 'rapid-cron', __NAMESPACE__ . '\\Command' );
+}
+
+/**
+ * Get the WP Cron schedule names by interval.
+ *
+ * This is used as a fallback when Rapid Cron does not have the
+ * schedule name stored in the database to make a best guess at
+ * the schedule's name.
+ *
+ * Interval collisions caused by two plugins registering the same
+ * interval with different names are unified into a single name.
+ *
+ * @return array Cron schedule names indexed by interval.
+ */
+function get_schedules_by_interval() {
+	$schedules = array();
+
+	foreach ( wp_get_schedules() as $name => $schedule ) {
+		$schedules[ (int) $schedule['interval'] ] = $name;
+	}
+
+	return $schedules;
 }
 
 /**

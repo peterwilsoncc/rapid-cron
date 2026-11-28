@@ -12,7 +12,7 @@ namespace PWCC\RapidCron\Runner;
 use Exception;
 use PDO;
 
-const LOOP_INTERVAL = 1.5;
+const LOOP_INTERVAL = 2;
 
 /**
  * Cron Runner
@@ -78,6 +78,9 @@ class Runner {
 		);
 		$this->options = array_merge( $defaults, $options );
 		$this->hooks   = new Hooks();
+
+		// Options may be strings, eg from configuration, so compare as integers.
+		$this->options['max_workers'] = max( 1, (int) $this->options['max_workers'] );
 	}
 
 	/**
@@ -167,7 +170,7 @@ class Runner {
 			$this->check_workers();
 
 			// Do we have workers to spare?
-			if ( count( $this->workers ) === $this->options['max_workers'] ) {
+			if ( ! $this->has_spare_worker() ) {
 				// At maximum workers, wait a cycle.
 				printf( '[  ] Out of workers' . PHP_EOL );
 				sleep( LOOP_INTERVAL );
@@ -295,13 +298,22 @@ class Runner {
 	}
 
 	/**
+	 * Whether another worker can be started.
+	 *
+	 * @return bool True if fewer than the maximum number of workers are running.
+	 */
+	protected function has_spare_worker() {
+		return count( $this->workers ) < $this->options['max_workers'];
+	}
+
+	/**
 	 * Get next job to run.
 	 *
 	 * @return \stdClass|null Next job to run.
 	 */
 	protected function get_next_job() {
 		$query  = "SELECT * FROM {$this->table_prefix}rapid_cron_jobs";
-		$query .= ' WHERE next_run < NOW() AND status = "waiting"';
+		$query .= ' WHERE next_run < UTC_TIMESTAMP() AND status = "waiting"';
 		$query .= ' ORDER BY next_run ASC';
 		$query .= ' LIMIT 1';
 
@@ -332,6 +344,20 @@ class Runner {
 	 * @param Job $job Job object.
 	 */
 	protected function run_job( $job ) {
+		// Delete jobs for sites that no longer exist, rather than running them on the main site.
+		if ( ! $job->site_exists() ) {
+			printf( '[%d] Site %d does not exist, deleting job' . PHP_EOL, $job->id, $job->site );
+			$this->delete_job( $job );
+
+			/**
+			 * Action after deleting a job whose site doesn't exist.
+			 *
+			 * @param Job $job The deleted job.
+			 */
+			$this->hooks->run( 'Runner.run_job.site_missing', $job );
+			return;
+		}
+
 		// Mark the job as started.
 		$has_lock = $job->acquire_lock();
 		if ( ! $has_lock ) {
@@ -410,6 +436,119 @@ class Runner {
 	}
 
 	/**
+	 * Recover a job whose worker didn't finish it.
+	 *
+	 * The worker normally finishes the job itself, but can't if its process
+	 * was killed or ran out of memory, or if a single job called `exit()`.
+	 * This runs `wp rapid-cron recover` so the job leaves the running state,
+	 * completing single jobs for exit code 0 and failing them otherwise.
+	 * WP-CLI is used rather than updating the database here so the plugin's
+	 * object cache is flushed.
+	 *
+	 * The command does nothing if the worker already finished the job.
+	 *
+	 * @param Job $job       The job to recover.
+	 * @param int $exit_code The worker's exit code.
+	 */
+	protected function recover_job( $job, $exit_code ) {
+		$this->run_wp_cli_command( $job, $this->get_recover_command( $job, $exit_code ), 'Recovery' );
+	}
+
+	/**
+	 * Delete a job whose site no longer exists.
+	 *
+	 * This runs `wp rapid-cron delete` so the plugin's object cache is
+	 * flushed, as the runner can't flush it. The command runs on the main
+	 * site, as the job's site doesn't exist. The cache group is global, so
+	 * the same keys are flushed.
+	 *
+	 * @param Job $job The job to delete.
+	 */
+	protected function delete_job( $job ) {
+		$command = sprintf(
+			'wp rapid-cron delete %d',
+			$job->id
+		);
+
+		/**
+		 * Filter for the command to be run to delete a job.
+		 *
+		 * @param string $command Full shell command to be run to delete the job.
+		 * @param Job $job Job to be deleted.
+		 */
+		$command = $this->hooks->run( 'Runner.get_delete_command.command', $command, $job );
+
+		$this->run_wp_cli_command( $job, $command, 'Delete' );
+	}
+
+	/**
+	 * Run a WP-CLI command for a job and wait for it to finish.
+	 *
+	 * @param Job    $job     The job the command is for.
+	 * @param string $command The command to run.
+	 * @param string $label   Label for the command's output.
+	 * @return int|null The command's exit code, or null if it couldn't be started.
+	 */
+	protected function run_wp_cli_command( $job, $command, $label ) {
+		printf( '[%d] %s (%s)' . PHP_EOL, $job->id, $label, $command );
+
+		$spec    = array(
+			1 => array( 'pipe', 'w' ),
+			2 => array( 'pipe', 'w' ),
+		);
+		$process = proc_open( $command, $spec, $pipes, $this->wp_path );
+
+		if ( ! is_resource( $process ) ) {
+			printf( '[%d] Unable to start %s process.' . PHP_EOL, $job->id, strtolower( $label ) );
+			return null;
+		}
+
+		$output       = stream_get_contents( $pipes[1] );
+		$error_output = stream_get_contents( $pipes[2] );
+		fclose( $pipes[1] ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		fclose( $pipes[2] ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$exit_code = proc_close( $process );
+
+		printf( '[%d] %s out: %s' . PHP_EOL, $job->id, $label, trim( $output ) );
+		printf( '[%d] %s err: %s' . PHP_EOL, $job->id, $label, trim( $error_output ) );
+		printf( '[%d] %s ret: %d' . PHP_EOL, $job->id, $label, $exit_code );
+
+		return $exit_code;
+	}
+
+	/**
+	 * Get the WP-CLI command to recover a job.
+	 *
+	 * @param Job $job       The job to recover.
+	 * @param int $exit_code The worker's exit code.
+	 * @return string The command.
+	 */
+	protected function get_recover_command( $job, $exit_code ) {
+		$site_url = $job->get_site_url();
+
+		$command = sprintf(
+			'wp rapid-cron recover %d --exit-code=%d',
+			$job->id,
+			$exit_code
+		);
+
+		if ( $site_url ) {
+			$command .= sprintf(
+				' --url=%s',
+				escapeshellarg( $site_url )
+			);
+		}
+
+		/**
+		 * Filter for the command to be run to recover a job.
+		 *
+		 * @param string $command Full shell command to be run to recover the job.
+		 * @param Job $job Job to be recovered.
+		 */
+		return $this->hooks->run( 'Runner.get_recover_command.command', $command, $job );
+	}
+
+	/**
 	 * Check for workers.
 	 *
 	 * @return mixed Workers.
@@ -470,8 +609,13 @@ class Runner {
 				continue;
 			}
 
-			if ( ! $worker->shutdown() ) {
-				$worker->job->mark_failed();
+			$succeeded = $worker->shutdown();
+
+			if ( ! $succeeded || $worker->exited_before_finishing() ) {
+				$this->recover_job( $worker->job, $worker->get_exit_code() );
+			}
+
+			if ( ! $succeeded ) {
 				$logger->log_job_failed( $worker->job, 'Failed to shutdown worker.' );
 
 				/**

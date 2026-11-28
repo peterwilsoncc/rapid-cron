@@ -7,12 +7,7 @@
 
 namespace PWCC\RapidCron\Runner;
 
-use DateInterval;
-use DateTime;
-use DateTimeZone;
 use PDO;
-
-const MYSQL_DATE_FORMAT = 'Y-m-d H:i:s';
 
 /**
  * Runner job class
@@ -116,7 +111,7 @@ class Job {
 	/**
 	 * Site URL for job.
 	 *
-	 * @return false|string The site URL if defined.
+	 * @return false|string The site URL, or false for single site installs or if the site doesn't exist.
 	 */
 	public function get_site_url() {
 
@@ -132,8 +127,35 @@ class Job {
 		$statement->execute();
 
 		$data = $statement->fetch( PDO::FETCH_ASSOC );
-		$url  = $data['domain'] . $data['path'];
+		if ( ! $data ) {
+			// The site doesn't exist.
+			return false;
+		}
+
+		$url = $data['domain'] . $data['path'];
 		return $url;
+	}
+
+	/**
+	 * Whether the job's site exists.
+	 *
+	 * Always true for single site installs, which have no blogs table.
+	 *
+	 * @return bool True if the site exists, false if not.
+	 */
+	public function site_exists() {
+		if ( ! $this->blogs_table_exists() ) {
+			return true;
+		}
+
+		$query  = "SELECT 1 FROM {$this->table_prefix}blogs";
+		$query .= ' WHERE blog_id = :site';
+
+		$statement = $this->db->prepare( $query );
+		$statement->bindValue( ':site', $this->site );
+		$statement->execute();
+
+		return false !== $statement->fetchColumn();
 	}
 
 	/**
