@@ -189,11 +189,14 @@ function pre_schedule_event( $pre, $event, $wp_error = false ) {
 		}
 		return false;
 	} elseif ( $schedule_match && $existing->interval === $event->interval ) {
-		// Unchanged recurring event.
+		/*
+		 * Unchanged recurring event. Core has no duplicate check for recurring
+		 * events, but saving the unchanged cron array fails, so match its error.
+		 */
 		if ( $wp_error ) {
 			return new WP_Error(
-				'duplicate_event',
-				__( 'A duplicate event already exists.', 'rapid-cron' )
+				'could_not_set',
+				__( 'The cron event list could not be saved.', 'rapid-cron' )
 			);
 		}
 		return false;

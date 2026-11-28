@@ -119,7 +119,7 @@ class Test_Schedule_Event extends TestCase {
 	}
 
 	/**
-	 * Test an identical recurring event is a duplicate.
+	 * Test scheduling an identical recurring event fails.
 	 *
 	 * @dataProvider data_wp_error
 	 *
@@ -134,12 +134,12 @@ class Test_Schedule_Event extends TestCase {
 		$result = wp_schedule_event( $timestamp, 'hourly', self::HOOK, array(), $wp_error );
 
 		/*
-		 * Both fail, but the error codes differ. Core returns `could_not_set`, as
-		 * saving the unchanged cron array fails, while Rapid Cron returns
-		 * `duplicate_event`.
+		 * Core has no duplicate check for recurring events, but saving the
+		 * unchanged cron array fails.
 		 */
 		if ( $wp_error ) {
 			$this->assertInstanceOf( WP_Error::class, $result, 'A WP_Error should be returned.' );
+			$this->assertSame( 'could_not_set', $result->get_error_code(), 'The error code is incorrect.' );
 		} else {
 			$this->assertFalse( $result, 'False should be returned.' );
 		}
