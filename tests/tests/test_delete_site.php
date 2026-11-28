@@ -17,7 +17,10 @@ use function PWCC\RapidCron\Database\get_table_name;
  * Core stores a site's events in its options table, which is dropped with the
  * site, so this has no core equivalent.
  *
+ * Sites can only be deleted on multisite.
+ *
  * @group rapid-cron-internals
+ * @group ms-required
  */
 class Test_Delete_Site extends TestCase {
 
@@ -31,15 +34,13 @@ class Test_Delete_Site extends TestCase {
 	private $site_id;
 
 	/**
-	 * Set up the site to delete.
-	 *
-	 * On multisite a real site is created. On single site, a site ID that
-	 * doesn't exist is used.
+	 * Create the site to delete.
 	 */
 	public function set_up() {
 		parent::set_up();
+		$this->skipWithoutMultisite();
 
-		$this->site_id = is_multisite() ? self::factory()->blog->create() : 999;
+		$this->site_id = self::factory()->blog->create();
 	}
 
 	/**
@@ -70,18 +71,9 @@ class Test_Delete_Site extends TestCase {
 
 	/**
 	 * Delete the site.
-	 *
-	 * On single site, where WP_Site and wp_delete_site() aren't loaded, the
-	 * wp_delete_site action is fired with a stand-in that has the same `id`
-	 * property.
 	 */
 	private function delete_site() {
-		if ( is_multisite() ) {
-			$this->assertNotWPError( wp_delete_site( $this->site_id ), 'The site should be deleted.' );
-			return;
-		}
-
-		do_action( 'wp_delete_site', (object) array( 'id' => $this->site_id ) );
+		$this->assertNotWPError( wp_delete_site( $this->site_id ), 'The site should be deleted.' );
 	}
 
 	/**
