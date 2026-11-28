@@ -301,7 +301,7 @@ class Runner {
 	 */
 	protected function get_next_job() {
 		$query  = "SELECT * FROM {$this->table_prefix}rapid_cron_jobs";
-		$query .= ' WHERE next_run < NOW() AND status = "waiting"';
+		$query .= ' WHERE next_run < UTC_TIMESTAMP() AND status = "waiting"';
 		$query .= ' ORDER BY next_run ASC';
 		$query .= ' LIMIT 1';
 

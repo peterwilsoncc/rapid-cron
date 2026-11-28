@@ -442,7 +442,7 @@ class Job {
 	 * @param array|\stdClass $args Job arguments. {
 	 *     @var string          $hook      Jobs hook to return. Optional.
 	 *     @var int|string|null $timestamp Timestamp to search for. Optional.
-	 *                                       String shortcuts `future`: > NOW(); `past`: <= NOW()
+	 *                                       String shortcuts `future`: after now; `past`: now or earlier, in UTC
 	 *     @var array           $args      Cron job arguments.
 	 *     @var int|object      $site      Site to query. Default current site.
 	 *     @var array           $statuses  Job statuses to query. Default to waiting and running.
@@ -478,7 +478,7 @@ class Job {
 		 * @param array $args {
 		 *     @param string           $hook      Jobs hook to return. Optional.
 		 *     @param int|string|array $timestamp Timestamp to search for. Optional.
-		 *                                        String shortcuts `future`: > NOW(); `past`: <= NOW()
+		 *                                        String shortcuts `future`: after now; `past`: now or earlier, in UTC
 		 *                                        Array of 2 time stamps will search between those dates.
 		 *     @param array            $args      Cron job arguments.
 		 *     @param int|object       $site      Site to query. Default current site.
@@ -534,26 +534,26 @@ class Job {
 		// Timestamp 'future' shortcut.
 		if ( 'future' === $args['timestamp'] ) {
 			$sql         .= ' AND next_run > %s';
-			$sql_params[] = date( DATE_FORMAT );
+			$sql_params[] = gmdate( DATE_FORMAT );
 		}
 
 		// Timestamp past shortcut.
 		if ( 'past' === $args['timestamp'] ) {
 			$sql         .= ' AND next_run <= %s';
-			$sql_params[] = date( DATE_FORMAT );
+			$sql_params[] = gmdate( DATE_FORMAT );
 		}
 
 		// Timestamp array range.
 		if ( is_array( $args['timestamp'] ) && count( $args['timestamp'] ) === 2 ) {
 			$sql         .= ' AND next_run BETWEEN %s AND %s';
-			$sql_params[] = date( DATE_FORMAT, (int) $args['timestamp'][0] );
-			$sql_params[] = date( DATE_FORMAT, (int) $args['timestamp'][1] );
+			$sql_params[] = gmdate( DATE_FORMAT, (int) $args['timestamp'][0] );
+			$sql_params[] = gmdate( DATE_FORMAT, (int) $args['timestamp'][1] );
 		}
 
 		// Default integer timestamp.
 		if ( is_int( $args['timestamp'] ) ) {
 			$sql         .= ' AND next_run = %s';
-			$sql_params[] = date( DATE_FORMAT, (int) $args['timestamp'] );
+			$sql_params[] = gmdate( DATE_FORMAT, (int) $args['timestamp'] );
 		}
 
 		$sql       .= ' AND status IN(' . implode( ',', array_fill( 0, count( $args['statuses'] ), '%s' ) ) . ')';

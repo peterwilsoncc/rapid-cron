@@ -52,14 +52,14 @@ function cleanup_completed_jobs() {
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 	$wpdb->query(
 		"DELETE FROM {$wpdb->base_prefix}rapid_cron_jobs
-		WHERE status='completed' AND next_run < NOW() - INTERVAL 3 DAY"
+		WHERE status='completed' AND next_run < UTC_TIMESTAMP() - INTERVAL 3 DAY"
 	);
 
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 	$wpdb->query(
 		"DELETE from {$wpdb->base_prefix}rapid_cron_logs
 		 WHERE status='completed'
-		   AND timestamp < NOW() - INTERVAL 3 DAY"
+		   AND timestamp < UTC_TIMESTAMP() - INTERVAL 3 DAY"
 	);
 
 	wp_cache_set( 'last_changed', microtime(), 'rapid-cron-jobs' );
@@ -76,14 +76,14 @@ function cleanup_failed_jobs() {
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 	$wpdb->query(
 		"DELETE FROM {$wpdb->base_prefix}rapid_cron_jobs
-		WHERE status='failed' AND next_run < NOW() - INTERVAL 3 MONTH"
+		WHERE status='failed' AND next_run < UTC_TIMESTAMP() - INTERVAL 3 MONTH"
 	);
 
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 	$wpdb->query(
 		"DELETE from {$wpdb->base_prefix}rapid_cron_logs
 		 WHERE status='failed'
-		   AND timestamp < NOW() - INTERVAL 3 MONTH"
+		   AND timestamp < UTC_TIMESTAMP() - INTERVAL 3 MONTH"
 	);
 
 	wp_cache_set( 'last_changed', microtime(), 'rapid-cron-jobs' );
