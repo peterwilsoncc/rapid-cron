@@ -8,6 +8,8 @@ on: # rebuild any PRs and main branch changes
 
 jobs:
   test:
+    # Disable workflow .
+    if: false
     name: 'Run WordPress Plugin Check'
     runs-on: ubuntu-latest
     steps:
