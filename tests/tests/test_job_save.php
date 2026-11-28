@@ -87,4 +87,16 @@ class Test_Job_Save extends TestCase {
 
 		$this->assertSame( 'daily', Job::get( $id )->schedule, 'The cached job should be recurring.' );
 	}
+
+	/**
+	 * Test saving a job that hasn't changed succeeds.
+	 *
+	 * @group rapid-cron-internals
+	 */
+	public function test_save_unchanged_job() {
+		wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', self::HOOK );
+		$jobs = Job::get_jobs_by_query( array( 'hook' => self::HOOK ) );
+
+		$this->assertTrue( $jobs[0]->save(), 'Saving an unchanged job should succeed.' );
+	}
 }

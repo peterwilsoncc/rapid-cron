@@ -78,6 +78,9 @@ class Runner {
 		);
 		$this->options = array_merge( $defaults, $options );
 		$this->hooks   = new Hooks();
+
+		// Options may be strings, eg from configuration, so compare as integers.
+		$this->options['max_workers'] = max( 1, (int) $this->options['max_workers'] );
 	}
 
 	/**
@@ -167,7 +170,7 @@ class Runner {
 			$this->check_workers();
 
 			// Do we have workers to spare?
-			if ( count( $this->workers ) === $this->options['max_workers'] ) {
+			if ( count( $this->workers ) >= $this->options['max_workers'] ) {
 				// At maximum workers, wait a cycle.
 				printf( '[  ] Out of workers' . PHP_EOL );
 				sleep( LOOP_INTERVAL );

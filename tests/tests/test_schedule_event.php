@@ -72,6 +72,7 @@ class Test_Schedule_Event extends TestCase {
 	 * Data provider for:
 	 * - test_single_event_does_not_replace_recurring_event
 	 * - test_single_event_duplicates_single_event
+	 * - test_schedule_identical_recurring_event
 	 *
 	 * @return array[] Test data.
 	 */
@@ -100,5 +101,48 @@ class Test_Schedule_Event extends TestCase {
 		$job = Job::get( $id );
 		$this->assertSame( 'hourly', $job->schedule, 'The cached job should keep its schedule.' );
 		$this->assertEquals( HOUR_IN_SECONDS, $job->interval, 'The cached job should keep its interval.' );
+	}
+
+	/**
+	 * Test recurring events loaded from storage have an integer interval.
+	 */
+	public function test_recurring_event_interval_is_an_integer() {
+		wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', self::HOOK );
+		// Load the event from storage, not the cache.
+		wp_cache_flush();
+
+		$event = wp_get_scheduled_event( self::HOOK );
+		$this->assertSame( HOUR_IN_SECONDS, $event->interval, 'The event\'s interval should be an integer.' );
+
+		$cron = _get_cron_array();
+		$this->assertSame( HOUR_IN_SECONDS, $cron[ $event->timestamp ][ self::HOOK ][ md5( serialize( array() ) ) ]['interval'], 'The cron array\'s interval should be an integer.' ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- matches core's event keys.
+	}
+
+	/**
+	 * Test an identical recurring event is a duplicate.
+	 *
+	 * @dataProvider data_wp_error
+	 *
+	 * @param bool $wp_error Whether to return a WP_Error on failure.
+	 */
+	public function test_schedule_identical_recurring_event( $wp_error ) {
+		$timestamp = time() + HOUR_IN_SECONDS;
+		$this->assertTrue( wp_schedule_event( $timestamp, 'hourly', self::HOOK ), 'The event should be scheduled.' );
+		// Load the event from storage, not the cache.
+		wp_cache_flush();
+
+		$result = wp_schedule_event( $timestamp, 'hourly', self::HOOK, array(), $wp_error );
+
+		/*
+		 * Both fail, but the error codes differ. Core returns `could_not_set`, as
+		 * saving the unchanged cron array fails, while Rapid Cron returns
+		 * `duplicate_event`.
+		 */
+		if ( $wp_error ) {
+			$this->assertInstanceOf( WP_Error::class, $result, 'A WP_Error should be returned.' );
+		} else {
+			$this->assertFalse( $result, 'False should be returned.' );
+		}
+		$this->assertSame( 1, $this->count_events( self::HOOK ), 'No duplicate event should be added.' );
 	}
 }

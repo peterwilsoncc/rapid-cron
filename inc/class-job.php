@@ -115,6 +115,7 @@ class Job {
 	 * existing job has no interval, the stored interval and schedule are kept.
 	 *
 	 * @param string $new_status The new status of the job.
+	 * @return bool Whether the job was saved. True on success, including when nothing changed.
 	 */
 	public function save( $new_status = null ) {
 		global $wpdb;
@@ -159,7 +160,9 @@ class Job {
 			wp_cache_set( "job::{$this->id}", $this, 'rapid-cron-jobs' );
 		}
 		self::flush_query_cache();
-		return (bool) $result;
+
+		// An update that changes nothing affects no rows, but has still succeeded.
+		return false !== $result;
 	}
 
 	/**
@@ -327,7 +330,8 @@ class Job {
 		$job->args     = unserialize( $row->args );
 		$job->start    = mysql2date( 'G', $row->start );
 		$job->next_run = mysql2date( 'G', $row->next_run );
-		$job->interval = $row->interval;
+		// Match core, which stores intervals as integers.
+		$job->interval = empty( $row->interval ) ? null : (int) $row->interval;
 		$job->status   = $row->status;
 
 		if ( ! $row->interval ) {

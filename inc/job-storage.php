@@ -814,7 +814,7 @@ function get_cron_array( $value ) {
 		);
 
 		if ( isset( $result->interval ) ) {
-			$value['interval'] = $result->interval;
+			$value['interval'] = (int) $result->interval;
 		}
 
 		// Build the array up.

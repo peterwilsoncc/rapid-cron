@@ -41,7 +41,7 @@ class Command extends WP_CLI_Command {
 		$lock_obtained = $job->lock();
 		usleep( 10 );
 		if ( ! $lock_obtained ) {
-			\WP_CLI::warning( 'Job locked by another instance.', 'rapid-cron' );
+			\WP_CLI::warning( 'Job locked by another instance.' );
 			return;
 		}
 
@@ -371,7 +371,8 @@ class Command extends WP_CLI_Command {
 		$limit  = 'LIMIT %d';
 		$data[] = absint( $assoc_args['limit'] );
 		$offset = 'OFFSET %d';
-		$data[] = absint( ( $assoc_args['page'] - 1 ) * $assoc_args['limit'] );
+		// Pages below 1 show the first page.
+		$data[] = ( max( 1, (int) $assoc_args['page'] ) - 1 ) * absint( $assoc_args['limit'] );
 
 		$query = "SELECT * FROM $job_table $where ORDER BY $orderby $order $limit $offset";
 
